@@ -1,7 +1,13 @@
-APP_VERSION = "1.10.0"
+APP_VERSION = "1.9.8"
 
-class ToolNotFound(Exception): pass
-class ProcessingError(Exception): pass
+
+class ToolNotFound(Exception):
+    pass
+
+
+class ProcessingError(Exception):
+    pass
+
 
 SPLIT_SINGLE = "Split to Single Pages"
 SPLIT_EVERY_N = "Split Every N Pages"
@@ -21,13 +27,23 @@ POS_BOTTOM_LEFT = "Bottom Left"
 POS_BOTTOM_CENTER = "Bottom Center"
 POS_BOTTOM_RIGHT = "Bottom Right"
 STAMP_POSITIONS = [
-    POS_TOP_LEFT, POS_TOP_CENTER, POS_TOP_RIGHT,
-    POS_MIDDLE_LEFT, POS_CENTER, POS_MIDDLE_RIGHT,
-    POS_BOTTOM_LEFT, POS_BOTTOM_CENTER, POS_BOTTOM_RIGHT,
+    POS_TOP_LEFT,
+    POS_TOP_CENTER,
+    POS_TOP_RIGHT,
+    POS_MIDDLE_LEFT,
+    POS_CENTER,
+    POS_MIDDLE_RIGHT,
+    POS_BOTTOM_LEFT,
+    POS_BOTTOM_CENTER,
+    POS_BOTTOM_RIGHT,
 ]
 PAGE_NUMBER_POSITIONS = [
-    POS_TOP_LEFT, POS_TOP_CENTER, POS_TOP_RIGHT,
-    POS_BOTTOM_LEFT, POS_BOTTOM_CENTER, POS_BOTTOM_RIGHT,
+    POS_TOP_LEFT,
+    POS_TOP_CENTER,
+    POS_TOP_RIGHT,
+    POS_BOTTOM_LEFT,
+    POS_BOTTOM_CENTER,
+    POS_BOTTOM_RIGHT,
 ]
 
 IMG_FORMAT_PNG = "png"
@@ -35,19 +51,29 @@ IMG_FORMAT_JPEG = "jpeg"
 IMG_FORMAT_TIFF = "tiff"
 IMAGE_FORMATS = [IMG_FORMAT_PNG, IMG_FORMAT_JPEG, IMG_FORMAT_TIFF]
 
-META_LOAD = 'load'
-META_SAVE = 'save'
+META_LOAD = "load"
+META_SAVE = "save"
 
 ROTATION_MAP = {
     "No Rotation": 0,
     "90° Right (Clockwise)": 90,
     "180°": 180,
-    "90° Left (Counter-Clockwise)": 270
+    "90° Left (Counter-Clockwise)": 270,
 }
 
 PDF_FONTS = [
-    "Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic",
-    "Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique",
-    "Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique",
-    "Symbol", "ZapfDingbats"
+    "Times-Roman",
+    "Times-Bold",
+    "Times-Italic",
+    "Times-BoldItalic",
+    "Helvetica",
+    "Helvetica-Bold",
+    "Helvetica-Oblique",
+    "Helvetica-BoldOblique",
+    "Courier",
+    "Courier-Bold",
+    "Courier-Oblique",
+    "Courier-BoldOblique",
+    "Symbol",
+    "ZapfDingbats",
 ]

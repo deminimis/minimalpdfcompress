@@ -1,2 +1,3 @@
-pip install pikepdf pillow pyoxipng windnd 
-pip install nuitka zstandard
+pikepdf
+Pillow
+windnd

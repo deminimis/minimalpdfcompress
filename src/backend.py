@@ -1,27 +1,47 @@
-import os
-import sys
-import subprocess
 import logging
-import shutil
-import tempfile
-from pathlib import Path
-import pikepdf
+import os
 import re
-from PIL import Image
-from io import BytesIO
-
-from pdf_optimizer import PdfOptimizer
-from constants import (SPLIT_SINGLE, SPLIT_EVERY_N, SPLIT_CUSTOM, STAMP_IMAGE,
-                       POS_TOP_LEFT, POS_TOP_CENTER, POS_TOP_RIGHT,
-                       POS_MIDDLE_LEFT, POS_CENTER, POS_MIDDLE_RIGHT,
-                       POS_BOTTOM_LEFT, POS_BOTTOM_CENTER, POS_BOTTOM_RIGHT,
-                       META_LOAD, META_SAVE, ProcessingError)
-
-from utils import (resource_path, find_ghostscript, find_cpdf, find_pngquant,
-                   find_jpegoptim, find_ect, find_oxipng, format_size,
-                   get_pdf_metadata, run_command)
-
+import shutil
+import subprocess
+import tempfile
 from contextlib import contextmanager
+from io import BytesIO
+from pathlib import Path
+
+import pikepdf
+from PIL import Image
+
+import utils
+from constants import (
+    META_LOAD,
+    META_SAVE,
+    POS_BOTTOM_CENTER,
+    POS_BOTTOM_LEFT,
+    POS_BOTTOM_RIGHT,
+    POS_CENTER,
+    POS_MIDDLE_LEFT,
+    POS_MIDDLE_RIGHT,
+    POS_TOP_CENTER,
+    POS_TOP_LEFT,
+    POS_TOP_RIGHT,
+    SPLIT_CUSTOM,
+    SPLIT_EVERY_N,
+    SPLIT_SINGLE,
+    STAMP_IMAGE,
+    ProcessingError,
+)
+from pdf_optimizer import PdfOptimizer
+from utils import format_size, run_command
+
+logger = logging.getLogger(__name__)
+
+# The GUI imports these helpers through the backend.
+find_cpdf = utils.find_cpdf
+find_ect = utils.find_ect
+find_ghostscript = utils.find_ghostscript
+get_pdf_metadata = utils.get_pdf_metadata
+resource_path = utils.resource_path
+
 
 @contextmanager
 def task_context(q, success_msg="Task complete.", error_prefix="Task failed"):
@@ -33,7 +53,7 @@ def task_context(q, success_msg="Task complete.", error_prefix="Task failed"):
             q.put(('overall', 100))
             q.put(('complete', success_msg))
     except Exception as e:
-        logging.error(f"{error_prefix}: {e}", exc_info=True)
+        logger.exception(error_prefix)
         q.put(('complete', f"Error: {e}"))
 
 def _prepare_image_stamp(image_path, scale, opacity, output_path):
@@ -45,8 +65,8 @@ def _prepare_image_stamp(image_path, scale, opacity, output_path):
                 if w > 0 and h > 0:
                     resample = Image.Resampling.LANCZOS if hasattr(Image, 'Resampling') else Image.ANTIALIAS
                     img = img.resize((w, h), resample)
-            except Exception as e:
-                logging.warning(f"Invalid image scale. Error: {e}")
+            except Exception:
+                logger.warning("Could not scale the stamp image.", exc_info=True)
         if opacity < 1.0:
             if img.mode != 'RGBA': img = img.convert('RGBA')
             alpha = img.split()[3].point(lambda p: p * opacity)
@@ -78,7 +98,7 @@ def parse_page_ranges(page_string, max_pages):
             s, e = [x.strip() for x in p.split('-', 1)]
             indices.update(range((int(s) if s else 1) - 1, int(e) if e else max_pages))
         else: indices.add(int(p) - 1)
-    return sorted(list(indices), reverse=True)
+    return sorted(indices, reverse=True)
 
 def get_total_output_size(output_folder_path, processed_filenames):
     folder = Path(output_folder_path)
@@ -88,7 +108,7 @@ def get_total_output_size(output_folder_path, processed_filenames):
 
 def generate_preview(gs_path, cpdf_path, pdf_path, operation, options):
     if not pdf_path or not Path(pdf_path).exists():
-        logging.warning("Input PDF for preview not found or path is empty.")
+        logger.warning("Input PDF for preview not found or path is empty.")
         return None
 
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -98,23 +118,22 @@ def generate_preview(gs_path, cpdf_path, pdf_path, operation, options):
         preview_image_path = temp_dir_path / "preview.png"
 
         try:
-            with pikepdf.open(str(pdf_path)) as pdf:
-                with pikepdf.Pdf.new() as new_pdf:
-                    new_pdf.pages.append(pdf.pages[0])
-                    new_pdf.save(str(first_page_pdf))
+            with pikepdf.open(str(pdf_path)) as pdf, pikepdf.Pdf.new() as new_pdf:
+                new_pdf.pages.append(pdf.pages[0])
+                new_pdf.save(str(first_page_pdf))
             if not first_page_pdf.exists() or first_page_pdf.stat().st_size == 0:
-                logging.warning("PDF has no pages or extraction failed.")
+                logger.warning("PDF has no pages or extraction failed.")
                 return None
-        except Exception as e:
-            logging.error(f"Failed to extract first page for preview using pikepdf: {e}")
+        except Exception:
+            logger.exception("Failed to extract first page for preview using pikepdf")
             return None
 
         if operation == 'rotate':
             try:
                 angle = options.get('angle', 0)
                 run_command([cpdf_path, str(first_page_pdf), "-rotate", str(angle), "-o", str(modified_pdf)])
-            except Exception as e:
-                logging.error(f"Failed to apply rotation for preview: {e}")
+            except Exception:
+                logger.exception("Failed to apply rotation for preview")
 
         elif operation == 'stamp':
             try:
@@ -151,8 +170,8 @@ def generate_preview(gs_path, cpdf_path, pdf_path, operation, options):
                     cmd.extend(["-o", str(modified_pdf)])
                     run_command(cmd)
 
-            except Exception as e:
-                logging.error(f"Failed to apply stamp for preview: {e}", exc_info=True)
+            except Exception:
+                logger.exception("Failed to apply stamp for preview")
 
         elif operation == 'page_number':
             try:
@@ -177,18 +196,18 @@ def generate_preview(gs_path, cpdf_path, pdf_path, operation, options):
                         # If index 0 (page 1) isn't in the parsed range, we skip applying the preview.
                         if 0 not in parse_page_ranges(page_range, 9999):
                             should_apply = False
-                    except Exception:
-                        logging.warning("Could not parse page range for preview, applying anyway.")
+                    except (TypeError, ValueError):
+                        logger.warning("Could not parse page range for preview, applying anyway.")
                 
                 if should_apply:
                     cmd.extend(["-o", str(modified_pdf)])
                     run_command(cmd)
                 else:
-                    logging.info("Page range doesn't include page 1, skipping preview modification.")
+                    logger.info("Page range doesn't include page 1, skipping preview modification.")
 
 
-            except Exception as e:
-                logging.error(f"Failed to apply page number/header/footer for preview: {e}", exc_info=True)
+            except Exception:
+                logger.exception("Failed to apply page number/header/footer for preview")
 
 
         if not modified_pdf.exists():
@@ -197,12 +216,12 @@ def generate_preview(gs_path, cpdf_path, pdf_path, operation, options):
         try:
             render_cmd = [gs_path, "-sDEVICE=png16m", "-r96", "-dNOPAUSE", "-dBATCH", "-dSAFER", f"-sOutputFile={preview_image_path}", str(modified_pdf)]
             run_command(render_cmd)
-        except Exception as e:
-            logging.error(f"Failed to render preview image with Ghostscript: {e}")
+        except Exception:
+            logger.exception("Failed to render preview image with Ghostscript")
             return None
 
         if not preview_image_path.exists() or preview_image_path.stat().st_size == 0:
-            logging.error("Preview image was not generated or is empty.")
+            logger.error("Preview image was not generated or is empty.")
             return None
 
         with open(preview_image_path, 'rb') as f:
@@ -215,10 +234,7 @@ def run_compress_task(params, mode, q):
         optimizer = PdfOptimizer(
             gs_path=params['gs_path'],
             cpdf_path=params['cpdf_path'],
-            pngquant_path=params['pngquant_path'],
-            jpegoptim_path=params['jpegoptim_path'],
-            ect_path=params['ect_path'],
-            oxipng_path=params.get('oxipng_path'),
+            ect_path=params.get('ect_path'),
             q=q,
             darken_text=params['darken_text'],
             remove_open_action=params.get('remove_open_action'),
@@ -250,7 +266,7 @@ def run_compress_task(params, mode, q):
             try:
                 original_size = input_file.stat().st_size
             except FileNotFoundError:
-                 logging.error(f"Input file not found: {input_file}")
+                 logger.error(f"Input file not found: {input_file}")
                  raise ProcessingError(f"Input file not found: {input_file.name}")
 
 
@@ -276,7 +292,7 @@ def run_compress_task(params, mode, q):
                     )
 
                 if not temp_output_path.exists() or temp_output_path.stat().st_size == 0:
-                    logging.warning(f"Processing failed for {input_file.name}, temp file is empty. Copying original.")
+                    logger.warning(f"Processing failed for {input_file.name}, temp file is empty. Copying original.")
                     shutil.copy2(input_file, output_file)
                     processed_filenames.append(output_file.name)
                     return original_size
@@ -295,33 +311,33 @@ def run_compress_task(params, mode, q):
                     if params.get('delete_original') and input_file.resolve() != output_file.resolve():
                         try:
                             os.remove(input_file)
-                            logging.info(f"Deleted original file: {input_file.name}")
-                        except Exception as del_err:
-                            logging.error(f"Failed to delete original file {input_file.name}: {del_err}")
+                            logger.info(f"Deleted original file: {input_file.name}")
+                        except OSError as del_err:
+                            logger.error(f"Failed to delete original file {input_file.name}: {del_err}")
 
                     return new_size
                 else:
                     if only_if_smaller:
                         files_skipped += 1
-                        logging.info(f"Skipping save for {input_file.name}, new size {new_size} >= original size {original_size}")
+                        logger.info(f"Skipping save for {input_file.name}, new size {new_size} >= original size {original_size}")
                         return 0 # Indicate no output size contribution
                     else:
                         shutil.copy2(input_file, output_file)
                         processed_filenames.append(output_file.name)
-                        logging.info(f"Saving original for {input_file.name}, new size {new_size} >= original size {original_size}")
+                        logger.info(f"Saving original for {input_file.name}, new size {new_size} >= original size {original_size}")
                         return original_size
 
-            except Exception as proc_err:
-                 logging.error(f"Error processing {input_file.name}: {proc_err}", exc_info=True)
+            except Exception:
+                 logger.exception("Error processing %s", input_file.name)
                  try:
                      if not output_file.exists():
                           shutil.copy2(input_file, output_file)
                           processed_filenames.append(output_file.name)
-                          logging.info(f"Copied original {input_file.name} due to processing error.")
+                          logger.info(f"Copied original {input_file.name} due to processing error.")
                           return original_size # Count original size if copied
-                 except Exception as copy_err:
-                      logging.error(f"Could not copy original {input_file.name} after error: {copy_err}")
-                 raise proc_err
+                 except OSError as copy_err:
+                      logger.error(f"Could not copy original {input_file.name} after error: {copy_err}")
+                 raise
             finally:
                 if temp_output_path.exists():
                     os.remove(temp_output_path)
@@ -331,7 +347,7 @@ def run_compress_task(params, mode, q):
         total_in_size = sum(f.stat().st_size for f in pdf_files_paths if f.is_file())
         output_path.mkdir(parents=True, exist_ok=True)
         total_files = len(pdf_files_paths)
-        if total_files == 0: raise ProcessingError(f"No PDF files found in list.")
+        if total_files == 0: raise ProcessingError("No PDF files found in list.")
 
         errors_occurred = 0
         total_out_size = 0
@@ -342,6 +358,7 @@ def run_compress_task(params, mode, q):
                 size = process_a_file(pdf_file, output_file_path)
                 total_out_size += size
             except Exception:
+                logger.debug("Continuing the batch after a file failed.", exc_info=True)
                 errors_occurred += 1
                 q.put(('status', f"Error processing {pdf_file.name} ({i+1}/{total_files})..."))
             finally:
@@ -379,17 +396,19 @@ def run_compress_task(params, mode, q):
 
 
 def run_merge_task(file_list, output_path, q):
-    with task_context(q, "Merge complete.", "Merge task failed"):
-        with pikepdf.Pdf.new() as pdf:
-            total_files = len(file_list)
-            if total_files == 0: raise ProcessingError("No files selected to merge.")
-            for i, file_path in enumerate(file_list):
-                q.put(('status', f"Adding {Path(file_path).name} ({i+1}/{total_files})"))
-                with pikepdf.open(file_path) as src:
-                    pdf.pages.extend(src.pages)
-                q.put(('progress', ((i + 1) / total_files) * 100))
-            q.put(('status', "Saving merged file..."))
-            pdf.save(output_path)
+    with (
+        task_context(q, "Merge complete.", "Merge task failed"),
+        pikepdf.Pdf.new() as pdf,
+    ):
+        total_files = len(file_list)
+        if total_files == 0: raise ProcessingError("No files selected to merge.")
+        for i, file_path in enumerate(file_list):
+            q.put(('status', f"Adding {Path(file_path).name} ({i+1}/{total_files})"))
+            with pikepdf.open(file_path) as src:
+                pdf.pages.extend(src.pages)
+            q.put(('progress', ((i + 1) / total_files) * 100))
+        q.put(('status', "Saving merged file..."))
+        pdf.save(output_path)
 
 def run_split_task(input_path, output_dir, mode, value, q):
     with task_context(q, "Splitting complete.", "Split task failed"):
@@ -431,7 +450,7 @@ def run_delete_pages_task(pdf_in, pdf_out, page_range, q):
             q.put(('status', f"Deleting {len(indices)} page(s)..."))
             for i in sorted(indices, reverse=True):
                  if 0 <= i < len(pdf.pages): del pdf.pages[i]
-                 else: logging.warning(f"Page index {i+1} out of range, skipping deletion.")
+                 else: logger.warning(f"Page index {i+1} out of range, skipping deletion.")
             pdf.save(pdf_out)
 
 def run_rotate_task(pdf_in, pdf_out, angle, q):
@@ -443,45 +462,47 @@ def run_rotate_task(pdf_in, pdf_out, angle, q):
             pdf.save(pdf_out)
 
 def run_stamp_task(pdf_in, pdf_out, stamp_opts, cpdf_path, q, mode, mode_opts):
-    with task_context(q, "Stamping complete.", "Stamp task failed"):
-        with tempfile.TemporaryDirectory() as temp_dir_str:
-            temp_dir = Path(temp_dir_str)
-            q.put(('status', "Applying stamp..."))
-            pos_cmd = get_cpdf_pos_cmd(stamp_opts['pos'], "20", ["-center"])
+    with (
+        task_context(q, "Stamping complete.", "Stamp task failed"),
+        tempfile.TemporaryDirectory() as temp_dir_str,
+    ):
+        temp_dir = Path(temp_dir_str)
+        q.put(('status', "Applying stamp..."))
+        pos_cmd = get_cpdf_pos_cmd(stamp_opts['pos'], "20", ["-center"])
 
-            if mode == STAMP_IMAGE:
-                image_file = Path(mode_opts['image_path'])
-                if not image_file.exists(): raise ProcessingError(f"Stamp image not found: {image_file}")
-                stamp_to_apply_path = temp_dir / "image_stamp.pdf"
-                scale = mode_opts.get('image_scale', 1.0)
+        if mode == STAMP_IMAGE:
+            image_file = Path(mode_opts['image_path'])
+            if not image_file.exists(): raise ProcessingError(f"Stamp image not found: {image_file}")
+            stamp_to_apply_path = temp_dir / "image_stamp.pdf"
+            scale = mode_opts.get('image_scale', 1.0)
 
-                _prepare_image_stamp(image_file, scale, stamp_opts['opacity'], stamp_to_apply_path)
+            _prepare_image_stamp(image_file, scale, stamp_opts['opacity'], stamp_to_apply_path)
 
-                cmd = [cpdf_path, pdf_in, "-stamp-on" if stamp_opts['on_top'] else "-stamp-under", str(stamp_to_apply_path)]
-                cmd.extend(pos_cmd)
-                cmd.extend(["-o", pdf_out])
-                run_command(cmd)
+            cmd = [cpdf_path, pdf_in, "-stamp-on" if stamp_opts['on_top'] else "-stamp-under", str(stamp_to_apply_path)]
+            cmd.extend(pos_cmd)
+            cmd.extend(["-o", pdf_out])
+            run_command(cmd)
 
-            else:
-                final_text = mode_opts['text'].strip()
-                if not final_text and not mode_opts.get('bates_start'): raise ProcessingError("Stamp text cannot be empty.")
+        else:
+            final_text = mode_opts['text'].strip()
+            if not final_text and not mode_opts.get('bates_start'): raise ProcessingError("Stamp text cannot be empty.")
 
-                cmd = [cpdf_path, pdf_in]
-                text_parts = ["-add-text", final_text, "-font", mode_opts['font'], "-font-size", str(mode_opts['size']), "-color", mode_opts['color'], "-opacity", str(stamp_opts['opacity'])]
-                
-                if mode_opts.get('bates_start'):
-                    try:
-                        bates_num = int(mode_opts['bates_start'])
-                        if bates_num < 0: raise ValueError
-                        text_parts.extend(["-bates", str(bates_num)])
-                    except ValueError:
-                         raise ProcessingError("Invalid Bates start number. Must be a non-negative integer.")
+            cmd = [cpdf_path, pdf_in]
+            text_parts = ["-add-text", final_text, "-font", mode_opts['font'], "-font-size", str(mode_opts['size']), "-color", mode_opts['color'], "-opacity", str(stamp_opts['opacity'])]
 
-                cmd.extend(text_parts)
-                if not stamp_opts['on_top']: cmd.append("-underneath")
-                cmd.extend(pos_cmd)
-                cmd.extend(["-o", pdf_out])
-                run_command(cmd)
+            if mode_opts.get('bates_start'):
+                try:
+                    bates_num = int(mode_opts['bates_start'])
+                    if bates_num < 0: raise ValueError
+                    text_parts.extend(["-bates", str(bates_num)])
+                except ValueError:
+                    raise ProcessingError("Invalid Bates start number. Must be a non-negative integer.")
+
+            cmd.extend(text_parts)
+            if not stamp_opts['on_top']: cmd.append("-underneath")
+            cmd.extend(pos_cmd)
+            cmd.extend(["-o", pdf_out])
+            run_command(cmd)
 
 def run_page_number_task(pdf_in, pdf_out, cpdf_path, q, options):
     with task_context(q, "Header/Footer task complete.", "Page Number task failed"):
@@ -497,7 +518,14 @@ def run_page_number_task(pdf_in, pdf_out, cpdf_path, q, options):
 
 def run_metadata_task(task_type, pdf_path, cpdf_path, metadata_dict=None):
     if task_type == META_LOAD:
-        proc = subprocess.run([cpdf_path, "-utf8", "-info", pdf_path], capture_output=True, text=True, encoding='utf-8', errors='ignore')
+        proc = subprocess.run(
+            [cpdf_path, "-utf8", "-info", pdf_path],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="ignore",
+            check=False,
+        )
         if proc.returncode != 0: raise ProcessingError(f"cpdf failed to read info: {proc.stderr.strip()}")
         info = {}
         for line in proc.stdout.splitlines():
@@ -521,7 +549,7 @@ def run_metadata_task(task_type, pdf_path, cpdf_path, metadata_dict=None):
                 run_command(cmd)
                 shutil.move(temp_path, pdf_path)
             else:
-                 logging.info("No metadata changes specified, file not modified.")
+                 logger.info("No metadata changes specified, file not modified.")
         finally:
             if os.path.exists(temp_path): os.remove(temp_path)
 
@@ -533,7 +561,7 @@ def run_pdf_to_image_task(gs_path, pdf_in, out_dir, options, q):
         output_dir_path.mkdir(parents=True, exist_ok=True)
         out_path = output_dir_path / f"{Path(pdf_in).stem}_%d.{fmt}"
         device_map = {'png': 'png16m', 'jpeg': 'jpeg', 'tiff': 'tiffg4'}
-        cmd = [gs_path, f"-sDEVICE={device_map.get(fmt, 'png16m')}", f"-r{dpi}", "-dNOPAUSE", "-dBATCH", f"-sOutputFile={str(out_path)}", pdf_in]
+        cmd = [gs_path, f"-sDEVICE={device_map.get(fmt, 'png16m')}", f"-r{dpi}", "-dNOPAUSE", "-dBATCH", f"-sOutputFile={out_path!s}", pdf_in]
         run_command(cmd)
 
 def run_repair_task(pdf_in, pdf_out, q):

@@ -1,10 +1,13 @@
 # main.py
-import sys
 import ctypes
-import tkinter as tk
 import logging
-from pathlib import Path
+import sys
+import tkinter as tk
+
 from gui import GhostscriptGUI
+
+logger = logging.getLogger(__name__)
+
 
 def setup_logging():
     logging.basicConfig(
@@ -20,18 +23,18 @@ def set_dpi_awareness():
         except (AttributeError, OSError):
             try:
                 ctypes.windll.user32.SetProcessDPIAware()
-            except Exception as e:
-                logging.warning(f"Failed to set DPI awareness: {e}")
+            except (AttributeError, OSError) as e:
+                logger.warning(f"Failed to set DPI awareness: {e}")
 
 def main():
     setup_logging()
     set_dpi_awareness()
     try:
         root = tk.Tk()
-        app = GhostscriptGUI(root)
+        _app = GhostscriptGUI(root)
         root.mainloop()
-    except Exception as e:
-        logging.critical("An unhandled exception occurred in the main application.", exc_info=True)
+    except Exception:
+        logger.critical("An unhandled exception occurred in the main application.", exc_info=True)
 
 if __name__ == "__main__":
     main()
